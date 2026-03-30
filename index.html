@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NearChat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,700;1,9..144,300&display=swap" rel="stylesheet" />
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #0d0d0d;
+    --surface:   #141414;
+    --border:    #2a2a2a;
+    --accent:    #c8f25a;   /* electric lime */
+    --accent2:   #5af2c8;   /* teal */
+    --text:      #e8e8e8;
+    --muted:     #666;
+    --danger:    #f25a5a;
+    --bubble-me: #1e2b0f;
+    --bubble-them: #1a1a1a;
+    --radius:    14px;
+    --font-mono: 'DM Mono', monospace;
+    --font-disp: 'Fraunces', serif;
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 14px;
+    overflow: hidden;
+  }
+
+  /* ── noise grain overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+    opacity: 0.03;
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ════════════════════════════════
+     SCREENS
+  ════════════════════════════════ */
+  .screen {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    transition: opacity .4s, transform .4s;
+  }
+  .screen.hidden {
+    opacity: 0; pointer-events: none; transform: translateY(12px);
+  }
+
+  /* ── LANDING ── */
+  #screen-landing {
+    gap: 32px;
+    padding: 40px;
+    text-align: center;
+  }
+  .logo {
+    font-family: var(--font-disp);
+    font-size: clamp(48px, 10vw, 96px);
+    font-weight: 700;
+    line-height: 1;
+    color: var(--accent);
+    letter-spacing: -2px;
+    position: relative;
+  }
+  .logo span {
+    color: var(--text);
+  }
+  .tagline {
+    font-family: var(--font-disp);
+    font-style: italic;
+    font-size: 16px;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+  }
+  .btn-primary {
+    padding: 14px 40px;
+    background: var(--accent);
+    color: #0d0d0d;
+    border: none;
+    border-radius: 100px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: transform .15s, box-shadow .15s;
+  }
+  .btn-primary:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 32px rgba(200,242,90,0.25);
+  }
+  .btn-primary:active { transform: translateY(0); }
+
+  .privacy-note {
+    font-size: 11px;
+    color: var(--muted);
+    max-width: 320px;
+    line-height: 1.7;
+  }
+  .privacy-note a { color: var(--accent2); text-decoration: none; }
+
+  /* ── WAITING ── */
+  #screen-waiting {
+    gap: 24px;
+    text-align: center;
+  }
+  .pulse-ring {
+    width: 80px; height: 80px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    position: relative;
+    animation: pulse-scale 2s ease-in-out infinite;
+  }
+  .pulse-ring::before, .pulse-ring::after {
+    content: '';
+    position: absolute; inset: -12px;
+    border-radius: 50%;
+    border: 1px solid var(--accent);
+    opacity: 0;
+    animation: pulse-out 2s ease-out infinite;
+  }
+  .pulse-ring::after { animation-delay: .6s; }
+  .pulse-ring-inner {
+    position: absolute; inset: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0.15;
+  }
+  @keyframes pulse-scale {
+    0%,100% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+  }
+  @keyframes pulse-out {
+    0% { opacity: .5; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.8); }
+  }
+
+  .waiting-label {
+    font-family: var(--font-disp);
+    font-size: 22px;
+    font-weight: 300;
+  }
+  .radius-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 100px;
+    padding: 6px 16px;
+    font-size: 12px;
+    color: var(--muted);
+    transition: all .4s;
+  }
+  .radius-badge .dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: blink 1.4s ease-in-out infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.2} }
+
+  .btn-cancel {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 8px 24px;
+    border-radius: 100px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    cursor: pointer;
+    transition: border-color .2s, color .2s;
+  }
+  .btn-cancel:hover { border-color: var(--text); color: var(--text); }
+
+  /* ── CHAT ── */
+  #screen-chat {
+    padding: 0;
+    justify-content: stretch;
+  }
+
+  .chat-wrapper {
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    max-width: 720px;
+    margin: 0 auto;
+  }
+
+  /* top bar */
+  .chat-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .chat-header-left {
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .chat-title {
+    font-family: var(--font-disp);
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .chat-meta {
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+  }
+  .header-actions {
+    display: flex; gap: 8px;
+  }
+  .btn-icon {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    width: 36px; height: 36px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15px;
+    transition: all .15s;
+  }
+  .btn-icon:hover { border-color: var(--text); color: var(--text); }
+  .btn-icon.danger:hover { border-color: var(--danger); color: var(--danger); }
+
+  /* messages area */
+  .messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 24px 20px;
+    display: flex; flex-direction: column; gap: 10px;
+    scroll-behavior: smooth;
+  }
+  .messages::-webkit-scrollbar { width: 4px; }
+  .messages::-webkit-scrollbar-track { background: transparent; }
+  .messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  /* system messages */
+  .sys-msg {
+    text-align: center;
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: 0.05em;
+    padding: 4px 0;
+  }
+  .sys-msg.highlight { color: var(--accent2); }
+
+  /* bubble */
+  .bubble-row {
+    display: flex;
+    animation: slide-in .2s ease;
+  }
+  .bubble-row.me { justify-content: flex-end; }
+  .bubble-row.them { justify-content: flex-start; }
+  @keyframes slide-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .bubble {
+    max-width: 68%;
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    line-height: 1.55;
+    font-size: 14px;
+    word-break: break-word;
+  }
+  .bubble-row.me .bubble {
+    background: var(--bubble-me);
+    border: 1px solid #2e4012;
+    border-bottom-right-radius: 4px;
+    color: #d4f5a0;
+  }
+  .bubble-row.them .bubble {
+    background: var(--bubble-them);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+    color: var(--text);
+  }
+
+  /* typing indicator */
+  .typing-indicator {
+    display: none;
+    gap: 4px;
+    align-items: center;
+    padding: 10px 16px;
+    background: var(--bubble-them);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    border-bottom-left-radius: 4px;
+    width: fit-content;
+  }
+  .typing-indicator.visible { display: flex; }
+  .typing-indicator span {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--muted);
+    animation: typing-bounce .9s ease-in-out infinite;
+  }
+  .typing-indicator span:nth-child(2) { animation-delay: .15s; }
+  .typing-indicator span:nth-child(3) { animation-delay: .3s; }
+  @keyframes typing-bounce {
+    0%,60%,100% { transform: translateY(0); opacity: .4; }
+    30% { transform: translateY(-5px); opacity: 1; }
+  }
+
+  /* input bar */
+  .chat-input-bar {
+    display: flex; align-items: flex-end; gap: 10px;
+    padding: 14px 20px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+  .input-field {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 14px;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 14px;
+    resize: none;
+    outline: none;
+    min-height: 42px;
+    max-height: 120px;
+    line-height: 1.5;
+    transition: border-color .2s;
+  }
+  .input-field:focus { border-color: var(--accent); }
+  .input-field::placeholder { color: var(--muted); }
+  .btn-send {
+    width: 42px; height: 42px;
+    border-radius: 10px;
+    border: none;
+    background: var(--accent);
+    color: #0d0d0d;
+    cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+    transition: transform .1s, background .2s;
+  }
+  .btn-send:hover { transform: scale(1.05); }
+  .btn-send:active { transform: scale(0.97); }
+  .btn-send:disabled { background: var(--border); color: var(--muted); cursor: not-allowed; transform: none; }
+  .btn-send svg { width: 18px; height: 18px; }
+
+  /* ── REPORT MODAL ── */
+  .modal-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.7);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100;
+    opacity: 0; pointer-events: none;
+    transition: opacity .2s;
+  }
+  .modal-backdrop.visible { opacity: 1; pointer-events: all; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 28px;
+    width: 320px;
+    display: flex; flex-direction: column; gap: 16px;
+    transform: scale(.96);
+    transition: transform .2s;
+  }
+  .modal-backdrop.visible .modal { transform: scale(1); }
+  .modal-title {
+    font-family: var(--font-disp);
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--danger);
+  }
+  .modal-subtitle { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .report-options { display: flex; flex-direction: column; gap: 8px; }
+  .report-option {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .15s, color .15s;
+  }
+  .report-option:hover { border-color: var(--danger); color: var(--danger); }
+  .btn-modal-cancel {
+    background: none; border: none;
+    color: var(--muted); font-family: var(--font-mono);
+    font-size: 12px; cursor: pointer;
+    text-align: center; padding: 4px;
+  }
+  .btn-modal-cancel:hover { color: var(--text); }
+
+  /* toast */
+  .toast {
+    position: fixed;
+    bottom: 24px; left: 50%;
+    transform: translateX(-50%) translateY(60px);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 100px;
+    padding: 10px 20px;
+    font-size: 12px;
+    color: var(--muted);
+    z-index: 200;
+    transition: transform .3s cubic-bezier(.34,1.56,.64,1), opacity .3s;
+    opacity: 0;
+  }
+  .toast.show {
+    transform: translateX(-50%) translateY(0);
+    opacity: 1;
+  }
+</style>
+</head>
+<body>
+
+<!-- ══ LANDING ═══════════════════════════════════════════════ -->
+<div class="screen" id="screen-landing">
+  <div class="logo">Near<span>Chat</span></div>
+  <p class="tagline">talk to a stranger nearby — anonymously</p>
+  <button class="btn-primary" id="btn-start">Find someone nearby ↗</button>
+  <p class="privacy-note">
+    Your precise location is <strong>never</strong> shared with other users or stored.
+    It's used only server-side to find people within your region.
+  </p>
+</div>
+
+<!-- ══ WAITING ════════════════════════════════════════════════ -->
+<div class="screen hidden" id="screen-waiting">
+  <div class="pulse-ring"><div class="pulse-ring-inner"></div></div>
+  <p class="waiting-label">Looking nearby…</p>
+  <div class="radius-badge">
+    <div class="dot"></div>
+    <span id="radius-label">within 80 km</span>
+  </div>
+  <button class="btn-cancel" id="btn-cancel">cancel</button>
+</div>
+
+<!-- ══ CHAT ════════════════════════════════════════════════════ -->
+<div class="screen hidden" id="screen-chat">
+  <div class="chat-wrapper">
+    <div class="chat-header">
+      <div class="chat-header-left">
+        <div class="chat-title">NearChat</div>
+        <div class="chat-meta" id="chat-meta">connected · <span id="dist-label"></span></div>
+      </div>
+      <div class="header-actions">
+        <button class="btn-icon" id="btn-skip" title="New chat">⟳</button>
+        <button class="btn-icon danger" id="btn-report" title="Report">⚑</button>
+      </div>
+    </div>
+    <div class="messages" id="messages"></div>
+    <div class="chat-input-bar">
+      <textarea class="input-field" id="msg-input" placeholder="Type a message…" rows="1"></textarea>
+      <button class="btn-send" id="btn-send" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="2" x2="11" y2="13"></line>
+          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+        </svg>
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ══ REPORT MODAL ═══════════════════════════════════════════ -->
+<div class="modal-backdrop" id="modal-report">
+  <div class="modal">
+    <div class="modal-title">Report this chat</div>
+    <p class="modal-subtitle">This will also end the conversation. What's the issue?</p>
+    <div class="report-options">
+      <button class="report-option" data-reason="Spam or bot">Spam or bot</button>
+      <button class="report-option" data-reason="Inappropriate content">Inappropriate content</button>
+      <button class="report-option" data-reason="Harassment">Harassment</button>
+      <button class="report-option" data-reason="Other">Other</button>
+    </div>
+    <button class="btn-modal-cancel" id="modal-cancel">Cancel</button>
+  </div>
+</div>
+
+<!-- toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ─── Helpers ──────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+
+function showScreen(id) {
+  ['screen-landing','screen-waiting','screen-chat'].forEach(s => {
+    $(s).classList.toggle('hidden', s !== id);
+  });
+}
+
+function showToast(msg, duration = 3000) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), duration);
+}
+
+function addMessage(text, who, isSystem = false) {
+  const msgs = $('messages');
+
+  if (isSystem) {
+    const el = document.createElement('div');
+    el.className = 'sys-msg' + (who === 'highlight' ? ' highlight' : '');
+    el.textContent = text;
+    msgs.appendChild(el);
+  } else {
+    const row = document.createElement('div');
+    row.className = `bubble-row ${who}`;
+    const b = document.createElement('div');
+    b.className = 'bubble';
+    b.textContent = text;
+    row.appendChild(b);
+    msgs.appendChild(row);
+  }
+  msgs.scrollTop = msgs.scrollHeight;
+}
+
+// ─── Socket ───────────────────────────────────────────────────
+const socket = io();
+
+let typingTimeout = null;
+let isPartnerTyping = false;
+
+socket.on('matched', ({ distLabel }) => {
+  $('dist-label').textContent = distLabel + ' away';
+  showScreen('screen-chat');
+  $('btn-send').disabled = false;
+  $('messages').innerHTML = '';
+  addTypingIndicator();
+  addMessage(`You're connected with someone ${distLabel} away. Say hi! 👋`, 'highlight', true);
+});
+
+socket.on('radius_update', ({ radiusKm }) => {
+  $('radius-label').textContent = `within ${radiusKm} km`;
+});
+
+socket.on('message', ({ text }) => {
+  removeTypingIndicator();
+  addMessage(text, 'them');
+  addTypingIndicator(); // re-add after messages so it stays last
+  isPartnerTyping = false;
+  updateTyping(false);
+});
+
+socket.on('typing', ({ isTyping }) => {
+  isPartnerTyping = isTyping;
+  updateTyping(isTyping);
+});
+
+socket.on('partner_left', ({ reason }) => {
+  $('btn-send').disabled = true;
+  addMessage('Stranger has left the chat.', 'sys', true);
+  showToast('Stranger disconnected. Skip to find a new chat.');
+});
+
+socket.on('reset', () => {
+  $('btn-send').disabled = true;
+  showScreen('screen-waiting');
+  $('messages').innerHTML = '';
+});
+
+// ─── Typing indicator DOM ─────────────────────────────────────
+function addTypingIndicator() {
+  removeTypingIndicator();
+  const row = document.createElement('div');
+  row.className = 'bubble-row them';
+  row.id = 'typing-row';
+  const ind = document.createElement('div');
+  ind.className = 'typing-indicator';
+  ind.id = 'typing-indicator';
+  ind.innerHTML = '<span></span><span></span><span></span>';
+  row.appendChild(ind);
+  $('messages').appendChild(row);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+function removeTypingIndicator() {
+  const el = $('typing-row');
+  if (el) el.remove();
+}
+
+function updateTyping(isTyping) {
+  const ind = $('typing-indicator');
+  if (!ind) return;
+  ind.classList.toggle('visible', isTyping);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+// ─── Input handling ───────────────────────────────────────────
+const input = $('msg-input');
+
+input.addEventListener('input', () => {
+  // auto grow
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+
+  // typing event
+  socket.emit('typing', { isTyping: true });
+  clearTimeout(typingTimeout);
+  typingTimeout = setTimeout(() => socket.emit('typing', { isTyping: false }), 1200);
+});
+
+input.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+$('btn-send').addEventListener('click', sendMessage);
+
+function sendMessage() {
+  const text = input.value.trim();
+  if (!text) return;
+  socket.emit('message', { text });
+  addMessage(text, 'me');
+  input.value = '';
+  input.style.height = 'auto';
+  socket.emit('typing', { isTyping: false });
+  clearTimeout(typingTimeout);
+}
+
+// ─── Skip ──────────────────────────────────────────────────────
+$('btn-skip').addEventListener('click', () => {
+  socket.emit('skip');
+  addMessage('You skipped. Looking for a new match…', 'sys', true);
+  $('btn-send').disabled = true;
+  showScreen('screen-waiting');
+  $('messages').innerHTML = '';
+});
+
+// ─── Report ────────────────────────────────────────────────────
+$('btn-report').addEventListener('click', () => {
+  $('modal-report').classList.add('visible');
+});
+$('modal-cancel').addEventListener('click', () => {
+  $('modal-report').classList.remove('visible');
+});
+document.querySelectorAll('.report-option').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const reason = btn.dataset.reason;
+    socket.emit('report', { reason });
+    $('modal-report').classList.remove('visible');
+    showToast('Report sent. Finding a new chat…');
+    showScreen('screen-waiting');
+    $('messages').innerHTML = '';
+    $('btn-send').disabled = true;
+  });
+});
+
+// ─── Start / cancel ───────────────────────────────────────────
+$('btn-start').addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    showToast('Geolocation not supported by your browser.');
+    return;
+  }
+  showScreen('screen-waiting');
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      socket.emit('find_match', {
+        lat: pos.coords.latitude,
+        lon: pos.coords.longitude
+      });
+    },
+    err => {
+      showToast('Location permission denied. We need it to find nearby people.');
+      showScreen('screen-landing');
+    },
+    { enableHighAccuracy: false, timeout: 8000 }
+  );
+});
+
+$('btn-cancel').addEventListener('click', () => {
+  socket.emit('skip'); // removes from pool
+  showScreen('screen-landing');
+});
+</script>
+</body>
+</html>
